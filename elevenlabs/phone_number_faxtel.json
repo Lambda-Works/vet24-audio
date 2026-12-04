@@ -1,0 +1,9 @@
+{
+  "phone_number_id": "phnum_7201m8vydevyeg0r1e0efp9g67g3",
+  "label": "vet24-faxtel-test",
+  "inbound_trunk_config": {
+    "media_encryption": "allowed",
+    "allowed_addresses": ["190.111.115.210/32"],
+    "credentials": null
+  }
+}
