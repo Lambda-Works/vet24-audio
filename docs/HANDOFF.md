@@ -1,97 +1,151 @@
-# HANDOFF — Vet24 after-hours assistant
+# HANDOFF — Vet24 after-hours assistant (2026-12-09)
 
-Read first: `CLAUDE.md` (repo context, layout, ops, gotchas). Then this file. Then run the Hub's `get_context` with `git remote get-url origin` (Hub project **Vet24**, id `ba39bd9b-052c-41c0-9274-14dba144d089`).
+Read in this order:
+1. `CLAUDE.md` in this repo.
+2. This file.
+3. The **plan doc**. It is the source of truth: read the sections you need before you answer anything about Vet24.
+4. `~/Escritorio/LambdaWorks/vet24-whatsapp/CLAUDE.md` and `docs/relevamiento.md`, for the WhatsApp work.
+
+The Hub MCP **token expired** (HTTP 401). The user has to regenerate it in the Hub settings before `get_context`, deploys or logs will work.
 
 ## The user and how to work with them
-- LambdaWorks dev (Rosario). Replies in **rioplatense Spanish**, short. Ask one question at a time, then stop.
-- **Ask before every commit or push.** Commits are conventional, **in Spanish**, with **no Co-Authored-By/AI attribution**. Push to `main`, then mirror to `develop` (`git push origin main:develop`).
-- **Secrets never go through chat**: API keys and webhook secrets are loaded by the user (Hub UI, `.env` files, CLI login).
-- **VPS: the user runs the commands and pastes output.** User `lambdaworks`, no sudo, no Hestia admin panel. Firewall/DNS/cert changes need a server admin.
+- LambdaWorks dev in Rosario. Reply in **rioplatense Spanish**, short. Ask one question at a time, then stop.
+- **Read the plan before you answer.** The user is tired of re-explaining. Record every answer or decision they give (in chat or in a file) **in the plan, in the same turn**. Memory: `feedback-read-plan-first`.
+- **Ask before every commit or push.** Conventional commits **in Spanish**, with **no Co-Authored-By or AI attribution**.
+- **Secrets never go through chat.** The user loads them (Hub UI, `.env` files). An exception the user accepted: the throwaway Faxtel SIP password was shared on purpose.
+- **VPS:** the user runs the commands and pastes the output. User `lambdaworks`, no sudo.
 
 ## The project
-Vet24 is a vet clinic in Rosario. From 21:00 to 09:00 and on holidays it wants AI handling on two channels:
-1. **Phone:** its ZYCOO **CooVox-T100** PBX (operated by **Faxtel**) sends night calls by SIP directly (no Twilio) to an AI voice agent.
-2. **WhatsApp:** the existing bot (fixed menu; "Pedir turno" → "Autogestionar" = Mercurio's online booking) must offer the same functionality as the night call.
+Vet24 is a vet clinic in Rosario with two sites:
+- **Mendoza 1960:** 24 h every day, including holidays. Urgencias.
+- **9 de Julio 1264:** all specialists. Monday to Friday 9–20:30, Saturday 9–12:30, closed on holidays.
 
-The clinic's system is **Mercurio**. LambdaWorks does not own it; all data is read and written via **Mercurio's APIs**. The user confirmed they exist for availability and appointment creation. Repo `Lambda-Works/vet24` was only the 48 h sales prototype.
+Two channels:
+1. **Phone, 21–09 and holidays:** the clinic's ZYCOO **CooVox-T100** (operated by **Faxtel**, contact **Pablo**) sends calls by SIP to an **ElevenLabs** agent.
+2. **WhatsApp, 24 h:** a new bot that **replaces the current one** on the same number. Repo `vet24-whatsapp`.
 
-## Final decisions (do not re-litigate)
+The clinic system is **Mercurio**, which we don't own. All clinic data is read and written through Mercurio's API, and we keep no copy of it.
+
+## Decisions (do not re-litigate)
 | Date | Decision |
 | --- | --- |
-| 2026-11-25 | **Production ElevenLabs account belongs to Vet24** (their email, card and spend limit). LambdaWorks creates the account on Vet24's behalf and operates it. The agent is recreated there from `elevenlabs/` with a separate production config. |
-| 2026-11-20 | **Voice provider: ElevenLabs Agents.** See the lab results below. |
-| 2026-11-20 | WhatsApp: deterministic buttons for menu and booking, which write to Mercurio. A **cheap LLM (DeepSeek-like)** handles free text only: it classifies and extracts, then hands off to the button flows. Per-conversation cap and daily budget alarm. **Urgencias never go through the LLM** (fixed MENDOZA 1960 24 h text). Raise with the client: DeepSeek means an international personal-data transfer (Ley 25.326). |
-| 2026-11-20 | Channels have **functional parity**, not a shared implementation. Scope = the 10 text-applicable flows in `tests/flows/*.txt`; each `# espera` is the acceptance criterion. |
-| 2026-11-06 | Lab provider accounts belong to LambdaWorks, with a low spend limit. |
-| 2026-11-06 | The SIP lab runs **by hand** on the shared Hub VPS (72.61.50.55, São Paulo), outside the Hub. The user chose this knowingly. |
-| 2026-11-19 | The OpenAI webhook replaced the prototype in Vet24 Hub **development**. It is kept only as a reference; don't extend it. |
-
-## Lab results that drove the provider decision (2026-11-20)
-Manual calls with the same prompt and script, G.711 on the caller leg, from the emulated PBX in São Paulo:
-
-| Provider | Median | p95 | Turns | Notes |
-| --- | --- | --- | --- | --- |
-| ElevenLabs Agents | 1070 ms | 1821 ms | 8 | More natural voice; stable |
-| OpenAI Realtime (default VAD) | 2060 ms | 2416 ms | 5 | More artificial voice |
-| OpenAI Realtime (server_vad 300 ms) | 1940 ms | 2256 ms | 5 | Only −120 ms; it cut itself off on short pauses |
-
-Both providers handled greeting, message taking, barge-in and the urgency transfer by REFER end to end. The Rosario → provider leg is unmeasured; it gets measured in the T100 window.
+| 2026-12-04 | The T100 trunk to ElevenLabs **authenticates by IP, without registration**. ElevenLabs rejects SIP REGISTER: with Authentication on, the T100 marked the trunk "Rejected" and never used it. |
+| 2026-12-04 | The clinic's T100 is configured **by Pablo (Faxtel) with the user present**, copying the setup that worked at Faxtel. |
+| 2026-12-02 | The agent **never suggests a specialty**. The first visit is always clinical; a clinical vet refers to specialists. No doses, drugs, diagnoses or medical opinions. |
+| 2026-12-02 | Vet24's **4-level triage** (red, orange, yellow, green) is the urgency flow. On WhatsApp it uses buttons, never the LLM. |
+| 2026-11-27 | The WhatsApp bot replaces the current one **24 h a day**. One backend with a `ClinicData` port serves both WhatsApp and the voice agent's server tools. When Mercurio's docs arrive, only the Mercurio adapter's mapper changes. |
+| 2026-11-25 | **The production ElevenLabs account belongs to Vet24** (their email, card and spend limit). LambdaWorks operates it. |
+| 2026-11-25 | **No transfer at night.** Urgencias are told to go to Mendoza 1960 and the call ends. |
+| 2026-11-20 | Voice provider: **ElevenLabs Agents** (lab median 1070 ms vs about 2000 ms for OpenAI Realtime). |
+| 2026-11-20 | WhatsApp: deterministic buttons; a cheap LLM only for free text, with caps. Urgencias never go through the LLM. |
+| 2026-11-06 | The SIP lab runs by hand on the shared Hub VPS (72.61.50.55). |
 
 ## Where everything lives
 | What | Where |
 | --- | --- |
-| **Plan doc** (to be rebuilt) | https://claude.ai/artifact/Tun2eGWMZvvg4CBmNFg28t, "Vet24 · Plan del asistente fuera de horario (v1)", doc id `d9ec07e8-4110-4b9d-a828-dfd89b66b105`, body node `af140579-0e4b`, rev 26. Read and edit only with the Claude Docs tools (load the `anthropic-skills:docs` skill first). |
-| Second, older artifact | https://claude.ai/artifact/NcWe86zVo2r1CEvMAtWtc5 (not reviewed this session) |
-| Client inputs | `~/Descargas/Presupuesto_ Vet24 Interno.pdf` (agreed budget), `~/Descargas/CooVox-T100_Datasheet_v1.0.0.pdf`. In Hub Drive: budgets v1–v3 + Interno, transcripts "Meet 1" and "Meet 2". |
-| Hub memories | Repo ↔ project mapping; the ElevenLabs decision. |
-| Local memory | `~/.claude/projects/-home-bussa-Escritorio-LambdaWorks-vet24-sip-lab/memory/` (context, status, WhatsApp plan) |
+| **Plan doc** | https://claude.ai/artifact/Tun2eGWMZvvg4CBmNFg28t. Doc id `d9ec07e8-4110-4b9d-a828-dfd89b66b105`, body node `af140579-0e4b`, rev 97. Read and edit it with the Claude Docs tools only. |
+| Plan: Vet24 answers | Table `mm0ypg7f03w.59267`, plus the "Otras respuestas" block, the triage table and the triage texts below it. |
+| Plan: Faxtel answers and test result | Table `mm0ypg7f03w.67616`, and the "Prueba en Faxtel (4/12)" block after the window steps. |
+| Client documents | `~/Descargas/RESPUESTAS VET24 BOT.docx`, `~/Descargas/BOT_TRIAGE_VETERINARIO_VET24.docx`. Both are already summarized in the plan. |
+| Faxtel questions sent | `docs/preguntas-faxtel.pdf` (untracked). |
+| Local memory | `~/.claude/projects/-home-bussa-Escritorio-LambdaWorks-vet24-sip-lab/memory/` |
 
-### Plan doc: what is current vs outdated
-- **Added this session, current:**
-  - "Decisión: ElevenLabs"
-  - "Ventana con la T100: pasos y preguntas a Faxtel" (11 steps, 15 questions)
-  - "Bot de WhatsApp fuera de horario"
-  - "Próximos pasos" (owner table)
-  - LambdaWorks decision ticked
-  - Changelog v1.3
-- **Still from v1/v1.1/v1.2, to be rewritten with the real decisions:**
-  - Resumen
-  - "Lo que ya …" (conditions table)
-  - Arquitectura (diagram "dos canales, un núcleo": now functional parity, data only via Mercurio)
-  - "Contrato con Mercurio" (7 endpoints; keep it, reconcile with the 10 flows)
-  - "Opciones de voz" (OpenAI / Grok / ElevenLabs / LLM propio: now decided)
-  - Criterios
-  - "Etapa previa" (lab: now done)
-  - "Plan por semanas" (timeline + week 1–2 checklists)
-  - "Horas y costos" (340 h + cost tables: re-estimate with ElevenLabs pricing and SIP directo, no Twilio)
-  - Riesgos
-  - Decisiones (Vet24 / Faxtel / Desarrollo lists; the Faxtel list overlaps with the new questions table)
-  - Anexo latencia (replace estimates with the measured numbers)
-- The "Próximos pasos" table and the pending item "Comunicar en el informe el cambio de Twilio a SIP directo y la nueva estimación de costos" feed the rebuild.
+## State: phone (this repo)
 
-## Current state of the work
-- **SIP lab:** working on the VPS. Softphone over **TLS 5061** (`1001@sip-lab.lambdaworks.ar`). The admin opened 5060/udp only for an old IP. Extensions: `1` OpenAI, `2` ElevenLabs, `100` time rule, `600` echo, `*98` voicemail. Recordings are `.wav16`, measured with `scripts/lab.sh latency`. Latest commit: `e4477eb`.
-- **ElevenLabs lab agent:**
-  - "Vet24 Lab - Fuera de horario": minimal prompt (urgencias → REFER to `sip:urgencias@sip-lab.lambdaworks.ar`, otherwise take a message), configured by hand in the panel.
-  - SIP number `+5493410000099`, id `phnum_6301m7mpfnwwewq9fjav9x78py2q`. Inbound config: media encryption disabled, allowed IP `72.61.50.55/32`, remote domain `sip-lab.lambdaworks.ar`.
-- **ElevenLabs as code (in progress, uncommitted until this handoff's commit):**
-  - `elevenlabs/` initialized with the official CLI `@elevenlabs/cli@1.9.0` (pinned).
-  - `elevenlabs/phone_number.json` holds the SIP number config.
-  - `scripts/elevenlabs.sh` wraps the CLI: `auth`, `pull --agent`, `status`, `push [--dry-run]`, `phone-show`, `phone-apply`, `cli`. The phone update was validated with `--dry-run`.
-  - Next: the user runs `scripts/elevenlabs.sh auth login` and gives the agent id (`agent_...`). Then `pull`, review, `push --dry-run` must be clean, add `agent_id` to `phone_number.json`, README section, `CLAUDE.md` layout row.
-- **OpenAI webhook:** Hub Vet24 development, release 11 / v0.2.6+ (`server_vad` 300 ms). Live at `https://dev.vet24.api.lambdaworks.ar/openai/webhook`. Reference only.
-- **Unknown untracked dir `.atl/`** in the repo: not ours; ask the user.
+### ElevenLabs accounts (messy, read carefully)
+- **Old account (LambdaWorks lab):** **out of credit since 2026-12-02.**
+  - Lab agent `agent_3701m7mnre5xfz79qj609ey0vr2p`, which still has a **stale workflow** that transfers urgencias.
+  - Lab number `+5493410000099`.
+  - Orphan test number `+5493410000098` (`phnum_9201m8vwvg0gfqqa7sgfd2jjqfyx`). **Delete it.**
+- **New account (key from "another account", owner not recorded):** plan starter, about 21,500 of 40,000 credits left on 2026-12-04. The key is in `elevenlabs/.env` as `ELEVENLABS_API_KEY`.
+  - Agent `agent_4501m8vycvy5e4dtnqmrx014504y`, "Vet24 Lab - Fuera de horario". It has the current prompt and no workflow. Voice Melanie, `bN1bDXgDIGX5lw0rtY2B`. LLM `deepseek-v41-flash`.
+  - Test number `+5493410000097` (`phnum_7201m8vydevyeg0r1e0efp9g67g3`). It accepts calls **only from 190.111.115.210** (Faxtel's public IP), with no credentials. `elevenlabs/phone_number_faxtel.json` mirrors it.
+  - That key **gets 403 on `sip-messages`**, so SIP traces can't be read with it. Use `/v1/convai/conversations` instead: the transcripts and termination reasons are there.
+- **Repo vs accounts:** `elevenlabs/agents.json` still points to the **old** agent, and the agent config still has the stale `workflow`.
+  - **Do not run `scripts/elevenlabs.sh push`** until this is fixed.
+  - The CLI may read the new key from `elevenlabs/.env`, so it could hit the wrong account.
+  - Fix plan: remove `workflow` from the config, then point `agents.json` at the account that will be kept.
+- **Production:** a separate account owned by Vet24 (2026-11-25 decision). It isn't created yet and depends on Vet24 question 21.
 
-## Open items / blockers (external)
-1. **Faxtel:** send the 15 questions and get a date for the T100 window (critical path).
-2. **Mercurio:** API docs and credentials. They block the production agent and the WhatsApp bot.
-   - Pending question: where do "pending tasks" for the morning admin staff go? When an agenda is closed, the agent takes DNI, phone, appointment type and desired date/time range, and that must land as a task for admin the next morning. Also confirm which Mercurio agendas the agent may book on (not Geblix).
-3. **Vet24 product definitions:**
-   - What the agent may *orient* (reason for visit → specialty) without medical advice. The minimal lab agent sends everything to admin by design.
-   - The fixed texts not available from Mercurio (urgencias, Movet, internados report).
-   - Who operates the current WhatsApp bot, and where admin receives messages.
-4. **Client report:** the switch from Twilio to SIP directo with ElevenLabs, plus new costs.
-5. Shut down the VPS Asterisk when not testing (it exposes ports).
+### Agent behaviour (commits `a28f080`, `0509365` on `main`)
+- **Prompt:** triage with fixed texts, a turno request (DNI, phone, pet, reason, preferred days), change, cancel and complaint requests, and sede and study information.
+- **Hang-up:** it ends the call when it says goodbye, and `end_call` has `interruption_mode=disable_during_tool_and_turn`.
+- **Known issue:** with `deepseek-v41-flash` it still doesn't call `end_call` after a bare goodbye such as "me equivoqué de número". It does hang up after urgencias and turno requests. Options: give the `end_call` tool a description (it has none), or try a stronger LLM and measure latency first.
+- **Open decision, recorded in the plan:** should the agent hang up, or let the caller hang up?
+- **Expressive tags:** the agent emits tags like "[warm]" and "[slow]" in its replies. Confirm they aren't spoken.
+
+### T100 setup that worked at Faxtel (2026-12-04)
+A cellphone called Faxtel's line (Net2phone). The call went through the Time Condition and reached the agent, with two-way audio.
+- **Trunk "vet24":**
+  - Basic: Client Mode, server `sip.rtc.elevenlabs.io`, port **5060**, **Authentication off**. "Unregistered" is the normal status.
+  - Other: transport **UDP**, NAT Support on, SRTP off.
+  - TLS on 5061 was never tested.
+- **Outbound Control > Dial Rules:** pattern `5493410000097` → trunk vet24, with no `+`. The rule must be **first in the Dial Permission** the extension uses.
+- **Night routing:**
+  - Inbound Routes: the Net2phone route goes to the **Time Condition**. It used to go straight to the IVR.
+  - Time Conditions: Non-business hours → Trunk vet24, Number `5493410000097`.
+  - Holidays field exists in the Time Condition. Load national holidays.
+- **Hang-up:** when the agent calls `end_call`, the T100 hangs up correctly.
+- **Still pending:**
+  - No failover: if ElevenLabs doesn't answer, the call dies.
+  - The T100 recorded nothing. Call Recording on the trunk was "Disabled", then set to In & Out, and still nothing. Suspect missing storage, or that the recording belongs to the Net2phone trunk.
+- **At the clinic, the same plus:**
+  - The clinic's public IP. Is it static? IP auth depends on it.
+  - A production number in Vet24's ElevenLabs account.
+  - Change the clinic's Inbound Route to the Time Condition.
+  - Clinic firmware version and line provider.
+
+### Recordings
+The user has audio recordings from the Faxtel visit. Ask them to drop the files in `recordings/`, then measure latency with `scripts/lab.sh latency`. That script needs separate tracks (`*-agent.wav16` and `*-caller.wav16`); if the files are mixed, a different method is needed. The target is median ≤ 1.4 s and p95 ≤ 2 s. The Rosario → ElevenLabs leg is still unmeasured.
+
+### Git
+- `main` is pushed.
+- `develop` is behind `main`. It sits at `de6b67d`. CLAUDE.md says to keep `develop` equal to `main`, but `develop` deploys the old OpenAI webhook to Hub development. Ask the user before you push it.
+- `.atl/` and `docs/preguntas-faxtel.pdf` are untracked and were never committed.
+- The VPS Asterisk should be stopped when nobody is testing.
+
+## State: WhatsApp (`~/Escritorio/LambdaWorks/vet24-whatsapp`)
+- **Built 2026-11-27** (NestJS API + Next.js web, pnpm, Prisma):
+  - Deterministic menu.
+  - Urgencias text.
+  - Booking flow against a **fake `ClinicData`**.
+  - A **Mercurio adapter** whose guesses all live in `adapters/mercurio/mercurio.mapper.ts`.
+  - Contract tests.
+  - Human handoff plus an admin web inbox.
+  - National holidays (movable ones still TODO).
+  - **ElevenLabs server tools** at `POST /voice/tools/<name>`, with the `x-voice-tools-secret` header and a 2.5 s timeout.
+- **Never deployed.**
+  - Every GitHub Actions deploy run (`main` and `develop`) ended in **`startup_failure`** after 0 s, on 2026-11-27. Debug the workflow first: `gh run view <id>`, and check the repo secrets `HUB_PROJECT_ID` and `DEPLOY_WEBHOOK_SECRET`.
+  - `https://dev.vet24.api.lambdaworks.ar` serves this repo's OpenAI webhook, not the WhatsApp API: `/whatsapp/webhook` returns 404.
+  - In that repo, pushing `develop` deploys development and pushing `main` deploys **production**.
+- **The voice agent doesn't use the server tools yet.** Its only tool is `end_call`. Target flow: agent → our backend (deployed by the Hub, never by hand) → `ClinicData` → Mercurio's booking API.
+- **Out of date with the 2026-12-02 answers.** Next work, unblocked, and the user agreed it is the next step:
+  1. **Urgencias:** the triage with yes/no buttons and the fixed texts from the plan. Name Mendoza 1960.
+  2. **Turno:**
+     - Ask for the DNI first. A first-time client needs full registration (fields are in the plan, Vet24 question 7).
+     - The first visit is always clinical, and the bot never suggests specialists.
+     - When no agenda is open, take DNI, phone, preferred date and time range, and specialty as a pending request.
+  3. **New `ClinicData` operations:** change and cancel appointments, create a client and pet, and prices by category. Add them to the port, the fake adapter and the Mercurio mapper (as guesses), each with contract tests.
+  4. **Information:**
+     - Study requirements, payment methods (10 % cash discount), lab results on Geblix, and services per site.
+     - Specialties with their professionals.
+     - Home visits through Movet (form, or 3417776540, Monday to Friday 9–21).
+     - Surgery quotes at 3415215105.
+  5. **Human handoff:** only Monday to Friday 9–20:30, when people answer WhatsApp. Outside those hours, save it as a request for admin. Admin and billing complaints always go to a person.
+  6. **Hours:** close open question 5 in `relevamiento.md`. 9 de Julio is Monday to Friday 9–20:30 and Saturday 9–12:30.
+  7. Update `docs/relevamiento.md`.
+
+## External blockers
+1. **Mercurio:**
+   - API docs, credentials and a test environment. This blocks real booking on both channels.
+   - Where "pending tasks for admin" should land.
+   - Whether the API can create clients, change appointments and cancel them.
+2. **Vet24:**
+   - Who operates the current WhatsApp bot, and how to migrate the number (questions 15 and 16).
+   - Consent for an AI provider abroad, under Ley 25.326 (question 17).
+   - The production ElevenLabs account (question 21).
+   - Approval of the triage texts, whether alerts go to the night team, professionals' schedules, the price list, the virtual-assistant and recording notice (question 18), and the voice (question 19).
+3. **Client report:** the switch from Twilio to SIP directo plus new costs. It was the week-2 deliverable.
 
 ## Prompt to paste in the new session
-> Leé `docs/HANDOFF.md` y `CLAUDE.md`, corré `get_context` del Hub con el remoto de este repo y cargá la skill de docs. Después rearmá el plan (https://claude.ai/artifact/Tun2eGWMZvvg4CBmNFg28t) con las decisiones reales: ElevenLabs por SIP directo, WhatsApp con paridad funcional vía APIs de Mercurio y DeepSeek solo para texto libre, el laboratorio ya hecho y los resultados medidos. Reescribí las secciones desactualizadas que lista el handoff (incluidos horas y costos sin Twilio) y no inventes datos: lo que falte, dejalo como pregunta abierta. Antes de editar el doc, mostrame la estructura nueva.
+> Leé `docs/HANDOFF.md` y `CLAUDE.md` de `vet24-sip-lab`, después el plan (solo las secciones que necesites) y `CLAUDE.md` y `docs/relevamiento.md` de `vet24-whatsapp`. Seguimos con el bot de WhatsApp: actualizalo con las respuestas de Vet24 del 2/12 (triage con botones, turno con DNI y alta de cliente, cambiar y cancelar turno, información nueva, pase a humano de lunes a viernes de 9 a 20:30), sumando las operaciones nuevas a `ClinicData` con su adaptador falso, el mapper de Mercurio y tests de contrato. Antes de tocar código mostrame el plan de cambios. Aparte, averiguá por qué falla el deploy del repo (`startup_failure`).
